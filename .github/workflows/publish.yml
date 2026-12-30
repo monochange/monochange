@@ -28,10 +28,13 @@ on:
       - "v*"
 
 concurrency:
-  group: ${{ github.workflow }}-${{ inputs.tag || github.ref_name }}
+  # A dry run has its own group, so it can never queue behind, or cancel, the
+  # publish of a tag.
+  group: ${{ github.workflow }}-${{ inputs.dry_run == true && format('dry-run-{0}', inputs.checkout_ref || inputs.tag) || inputs.tag || github.ref_name }}
   # Never cancel a publish mid-flight: a partial registry publish is worse
-  # than a queued run waiting its turn.
-  cancel-in-progress: false
+  # than a queued run waiting its turn. A dry run publishes nothing, and one
+  # for a replaced release commit would only hold on to scarce macOS runners.
+  cancel-in-progress: ${{ inputs.dry_run == true }}
 
 # On a tag push github.ref_name is the tag (e.g. v0.1.0); on a manual
 # workflow_dispatch retry inputs.tag is the tag.

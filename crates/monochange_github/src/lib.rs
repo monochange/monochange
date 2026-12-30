@@ -2277,11 +2277,23 @@ const RELEASE_TREE_RATE_LIMIT_RETRY_DELAYS: [Duration; 3] = [
 /// retries, so a release job does not sleep for most of an hour.
 const RELEASE_TREE_RATE_LIMIT_MAX_WAIT: Duration = Duration::from_secs(5 * 60);
 
+/// Waits before resending a git object write that never got an answer, or that
+/// GitHub answered with a server error.
+///
+/// Git objects are named after their content, so a write GitHub finished
+/// before the connection dropped only returns the same object again.
+const RELEASE_TREE_FAILURE_RETRY_DELAYS: [Duration; 3] = [
+	Duration::from_secs(2),
+	Duration::from_secs(10),
+	Duration::from_secs(30),
+];
+
 /// How [`create_release_tree`] batches and retries its git object writes.
 struct ReleaseTreeLimits<'a> {
 	inline_bytes_per_request: usize,
 	rate_limit_retry_delays: &'a [Duration],
 	rate_limit_max_wait: Duration,
+	failure_retry_delays: &'a [Duration],
 }
 
 /// Create a tree on top of `base_commit` holding the release files, with the
@@ -2316,6 +2328,7 @@ pub async fn create_release_tree(
 			inline_bytes_per_request: RELEASE_TREE_INLINE_BYTES_PER_REQUEST,
 			rate_limit_retry_delays: &RELEASE_TREE_RATE_LIMIT_RETRY_DELAYS,
 			rate_limit_max_wait: RELEASE_TREE_RATE_LIMIT_MAX_WAIT,
+			failure_retry_delays: &RELEASE_TREE_FAILURE_RETRY_DELAYS,
 		},
 	)
 	.await
@@ -2461,6 +2474,9 @@ enum GitObjectWrite<T> {
 /// rate limits the write, asks for a wait longer than
 /// `limits.rate_limit_max_wait`, or the token lacks `contents: write`, the
 /// write is [`GitObjectWrite::Refused`] with a reason naming the actual cause.
+///
+/// A write that times out, loses its connection, or gets a `5xx` answer is
+/// resent once per entry of `limits.failure_retry_delays` before it fails.
 async fn write_git_object<Body, Response>(
 	client: &GitHubClient,
 	repository: &str,
@@ -2475,13 +2491,36 @@ where
 	let api_error = |error: &GitHubClientError| {
 		MonochangeError::Config(format_github_api_error("POST", path, error))
 	};
+	let operation = format!("POST {path}");
 	let mut delays = limits.rate_limit_retry_delays.iter();
+	let mut failure_delays = limits.failure_retry_delays.iter();
 
 	loop {
-		let response = client
-			.post_raw(path, Some(body))
-			.await
-			.map_err(|error| api_error(&error))?;
+		let sent = client.post_raw(path, Some(body)).await;
+		let failure = match &sent {
+			Ok(response) if response.status().is_server_error() => {
+				Some(format!("HTTP {}", response.status().as_u16()))
+			}
+			Ok(_) => None,
+			Err(error) => Some(error.to_string()),
+		};
+
+		if let Some(failure) = failure
+			&& let Some(&delay) = failure_delays.next()
+		{
+			warn_retry(&RetryNotice {
+				service: "GitHub",
+				operation: &operation,
+				reason: RetryReason::Failed(&failure),
+				wait: delay,
+				retry: limits.failure_retry_delays.len() - failure_delays.len(),
+				max_retries: limits.failure_retry_delays.len(),
+			});
+			tokio::time::sleep(delay).await;
+			continue;
+		}
+
+		let response = sent.map_err(|error| api_error(&error))?;
 		let header = |name: &str| {
 			response
 				.headers()
@@ -2521,7 +2560,6 @@ where
 				)));
 			}
 
-			let operation = format!("POST {path}");
 			warn_retry(&RetryNotice {
 				service: "GitHub",
 				operation: &operation,

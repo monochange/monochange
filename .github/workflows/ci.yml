@@ -40,17 +40,56 @@ jobs:
           inputs: ".github/workflows/ .github/actions/"
           advanced-security: true
 
+  # `lint` and `test` are the names the main ruleset requires. Each one passes
+  # only when its checks passed on every tree.
   lint:
+    if: always()
+    needs: lint-tree
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    steps:
+      - name: require lint on every tree
+        env:
+          RESULT: ${{ needs.lint-tree.result }}
+        run: test "$RESULT" = success
+
+  test:
+    if: always()
+    needs: test-tree
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    steps:
+      - name: require tests on every tree
+        env:
+          RESULT: ${{ needs.test-tree.result }}
+        run: test "$RESULT" = success
+
+  lint-tree:
+    name: lint ${{ matrix.tree }} tree
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # `release` is the tree the next release pull request would hold, so
+        # that pull request cannot be the first place these checks fail. The
+        # release pull request already is that tree, and `release-pr` prepares
+        # it again on every push to main.
+        tree: ${{ fromJSON((github.event_name == 'push' || github.head_ref == 'monochange/release/release') && '["source"]' || '["source", "release"]') }}
     runs-on: ubuntu-latest
     steps:
       - name: checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # Preparing a release reads the history since the last one.
+          fetch-depth: ${{ matrix.tree == 'release' && '0' || '1' }}
           persist-credentials: false
 
       - name: install rust toolchain
         uses: $/.github/actions/rust
+
+      - name: prepare the release tree
+        if: matrix.tree == 'release'
+        uses: $/.github/actions/release-tree
 
       - name: setup pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -73,30 +112,13 @@ jobs:
           test -x "$plugin_dir/leptoskit-plugin-monochange-web-assets"
           echo "$plugin_dir" >> "$GITHUB_PATH"
 
-      - name: install lint tools
+      - name: install formatters
+        uses: $/.github/actions/format-tools
+
+      - name: install cargo-deny
         uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
         with:
-          # Match the versions pinned for release formatting, plus cargo-deny.
-          # dprint shells out to taplo, shfmt, nixfmt, and rustfmt.
-          tool: dprint@0.60.1, taplo@0.10.0, shfmt@3.14.1, cargo-deny@0.19.0
-
-      - name: install nixfmt
-        env:
-          NIXFMT_VERSION: 1.5.0
-          NIXFMT_SHA256: aa029247ab89c897e2f3948463967553f902f86e86e3402fa28cb29c4a44f745
-        # `dprint.json` routes Nix files through nixfmt. The release is a static Linux binary.
-        run: |
-          set -euo pipefail
-          binary_dir="${RUNNER_TEMP}/bin"
-          binary="${binary_dir}/nixfmt"
-          mkdir -p "$binary_dir"
-          curl --proto '=https' --tlsv1.2 -fsSL \
-            "https://github.com/NixOS/nixfmt/releases/download/v${NIXFMT_VERSION}/nixfmt" \
-            -o "$binary"
-          echo "${NIXFMT_SHA256}  ${binary}" | sha256sum --check --strict
-          chmod +x "$binary"
-          echo "$binary_dir" >> "$GITHUB_PATH"
-        shell: bash -e {0}
+          tool: cargo-deny@0.19.0
 
       - name: install mdt
         env:
@@ -185,8 +207,14 @@ jobs:
           ./target/debug/monochange step validate
           ./target/debug/monochange check
 
-  test:
+  test-tree:
+    name: test ${{ matrix.tree }} tree
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # See `lint-tree`.
+        tree: ${{ fromJSON((github.event_name == 'push' || github.head_ref == 'monochange/release/release') && '["source"]' || '["source", "release"]') }}
     runs-on: ubuntu-latest
     env:
       CARGO_PROFILE_TEST_DEBUG: "0"
@@ -194,10 +222,15 @@ jobs:
       - name: checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: ${{ matrix.tree == 'release' && '0' || '1' }}
           persist-credentials: false
 
       - name: install rust toolchain
         uses: $/.github/actions/rust
+
+      - name: prepare the release tree
+        if: matrix.tree == 'release'
+        uses: $/.github/actions/release-tree
 
       # monochange_npm's semantic analysis shells out to node with the
       # TypeScript analyzer, which resolves `typescript` from node_modules.
@@ -222,6 +255,9 @@ jobs:
 
       - name: test breaking change review policy
         run: pnpm vitest run scripts/npm/tests/breaking-review.test.ts
+
+      - name: test release check retries
+        run: pnpm vitest run scripts/npm/tests/retry-lost-checks.test.ts
 
       - name: test workspace libraries
         run: cargo test --locked --workspace --exclude xtask --all-features --lib
@@ -271,20 +307,21 @@ jobs:
           - macos-latest
           - windows-latest
     # The check name is `build (${{ matrix.os }})`, which the main ruleset
-    # requires for macOS and Windows as well as Linux. Every leg runs on
-    # Linux: hosted macOS runners can sit unacquired until GitHub cancels
-    # the job. publish.yml still builds the macOS and Windows release binaries.
-    runs-on: ubuntu-latest
+    # requires for macOS and Windows as well as Linux. The macOS leg runs on
+    # Linux: hosted macOS runners can sit unacquired until GitHub cancels the
+    # job, which would block every merge. publish.yml still builds and links
+    # the release binaries on each system.
+    runs-on: ${{ matrix.os == 'windows-latest' && 'windows-latest' || 'ubuntu-latest' }}
     steps:
       - name: checkout repository
-        if: matrix.os == 'ubuntu-latest'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: install rust toolchain
-        if: matrix.os == 'ubuntu-latest'
         uses: $/.github/actions/rust
+        with:
+          shared-key: ${{ matrix.os == 'ubuntu-latest' && 'monochange-rust' || format('monochange-rust-{0}', matrix.os) }}
 
       - name: build workspace
         if: matrix.os == 'ubuntu-latest'
@@ -304,9 +341,35 @@ jobs:
           cargo build --profile dist --locked -p monochange --bin monochange
           node scripts/binary-size.ts check --bin target/dist/monochange
 
-      - name: release artifacts for this OS are built by publish
-        if: matrix.os != 'ubuntu-latest'
-        run: echo "publish.yml builds release artifacts for this OS."
+      # The release pull request builds the CLI for every published target.
+      # Compile the same targets here, so code that only breaks on another
+      # system stops the pull request that adds it.
+      - name: compile the CLI for Windows
+        if: matrix.os == 'windows-latest'
+        run: |
+          rustup target add x86_64-pc-windows-msvc aarch64-pc-windows-msvc
+          cargo check --locked -p monochange --bin monochange --target x86_64-pc-windows-msvc --target aarch64-pc-windows-msvc
+        shell: bash
+
+      - name: install zig to compile C code for other systems
+        if: matrix.os == 'macos-latest'
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/zig"
+          "$RUNNER_TEMP/zig/bin/pip" install --quiet \
+            cargo-zigbuild==0.25.1 ziglang==0.17.1
+          echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
+
+      - name: compile the CLI for macOS, Linux on Arm, and musl
+        if: matrix.os == 'macos-latest'
+        run: |
+          set -euo pipefail
+          for target in \
+            aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-gnu \
+            aarch64-unknown-linux-musl x86_64-unknown-linux-musl; do
+            rustup target add "$target"
+            cargo-zigbuild check --locked -p monochange --bin monochange --target "$target"
+          done
 
   # This check is required before queue entry. A merge_group does not identify
   # the original reviewed head of each PR in a batch.
@@ -443,34 +506,10 @@ jobs:
         with:
           version: 12
 
-      - name: install dprint for release
+      # The release command runs `dprint fmt` over the whole workspace.
+      - name: install formatters for release
         if: steps.release_record.outputs.is_release_commit != 'true' && steps.pending_changesets.outputs.has_changesets == 'true'
-        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
-        with:
-          # dprint 0.60.1 matches the repo toolchain. `dprint.json` also shells
-          # out to taplo for TOML and shfmt for shell files; rustfmt comes from
-          # the Rust toolchain installed above.
-          tool: dprint@0.60.1, taplo@0.10.0, shfmt@3.14.1
-
-      - name: install nixfmt for release
-        if: steps.release_record.outputs.is_release_commit != 'true' && steps.pending_changesets.outputs.has_changesets == 'true'
-        env:
-          NIXFMT_VERSION: 1.5.0
-          NIXFMT_SHA256: aa029247ab89c897e2f3948463967553f902f86e86e3402fa28cb29c4a44f745
-        # `dprint.json` routes Nix files through nixfmt, so the whole-workspace
-        # `dprint fmt` needs it on PATH. The release is a static Linux binary.
-        run: |
-          set -euo pipefail
-          binary_dir="${RUNNER_TEMP}/bin"
-          binary="${binary_dir}/nixfmt"
-          mkdir -p "$binary_dir"
-          curl --proto '=https' --tlsv1.2 -fsSL \
-            "https://github.com/NixOS/nixfmt/releases/download/v${NIXFMT_VERSION}/nixfmt" \
-            -o "$binary"
-          echo "${NIXFMT_SHA256}  ${binary}" | sha256sum --check --strict
-          chmod +x "$binary"
-          echo "$binary_dir" >> "$GITHUB_PATH"
-        shell: bash -e {0}
+        uses: $/.github/actions/format-tools
 
       - name: refresh release pull request
         if: steps.release_record.outputs.is_release_commit != 'true'

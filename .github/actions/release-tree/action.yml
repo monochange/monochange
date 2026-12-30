@@ -1,0 +1,28 @@
+name: release tree
+description: >-
+  Turn the checkout into the tree the next release pull request would hold, so
+  an ordinary pull request runs the release pull request's checks before it
+  merges. Needs full git history and the Rust toolchain; publishes nothing.
+
+runs:
+  using: composite
+  steps:
+    - name: setup pnpm
+      uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      with:
+        version: 12
+
+    - name: setup node
+      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version: 24.24.0
+        package-manager-cache: false
+
+    - name: install formatters
+      uses: $/.github/actions/format-tools
+
+    - name: prepare the release
+      env:
+        RELEASE_TREE_COMMAND: ${{ github.action_path }}/prepare.sh
+      run: '"$RELEASE_TREE_COMMAND"'
+      shell: bash

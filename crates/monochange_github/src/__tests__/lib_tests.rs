@@ -4819,6 +4819,7 @@ async fn create_release_tree_chains_tree_requests_past_the_inline_budget() {
 				inline_bytes_per_request: 13,
 				rate_limit_retry_delays: &[],
 				rate_limit_max_wait: RELEASE_TREE_RATE_LIMIT_MAX_WAIT,
+				failure_retry_delays: &[],
 			},
 		),
 	)
@@ -4887,6 +4888,7 @@ async fn create_release_tree_retries_a_secondary_rate_limit() {
 				inline_bytes_per_request: RELEASE_TREE_INLINE_BYTES_PER_REQUEST,
 				rate_limit_retry_delays: &[Duration::ZERO; 3],
 				rate_limit_max_wait: RELEASE_TREE_RATE_LIMIT_MAX_WAIT,
+				failure_retry_delays: &[],
 			},
 		),
 	)
@@ -4898,6 +4900,175 @@ async fn create_release_tree_retries_a_secondary_rate_limit() {
 	assert_eq!(
 		result.unwrap_or_else(|error| panic!("create release tree: {error}")),
 		ReleaseTree::Created("release_tree".to_string())
+	);
+}
+
+/// Build the text release tree against `server`, resending failed writes once
+/// per entry of `failure_retry_delays`.
+async fn create_text_release_tree_with_failure_retries(
+	base_url: &str,
+	failure_retry_delays: &[Duration],
+) -> MonochangeResult<ReleaseTree> {
+	temp_env::async_with_vars(
+		[("GITHUB_TOKEN", Some("workflow-token"))],
+		create_release_tree_with_limits(
+			Some(base_url),
+			"acme",
+			"widgets",
+			"base123",
+			&text_release_tree_files(),
+			&ReleaseTreeLimits {
+				inline_bytes_per_request: RELEASE_TREE_INLINE_BYTES_PER_REQUEST,
+				rate_limit_retry_delays: &[],
+				rate_limit_max_wait: RELEASE_TREE_RATE_LIMIT_MAX_WAIT,
+				failure_retry_delays,
+			},
+		),
+	)
+	.await
+}
+
+/// Answer the first `failures` tree requests with a `502`, and later ones with
+/// `release_tree`.
+fn mock_failing_tree(
+	server: &MockServer,
+	failures: usize,
+) -> (httpmock::Mock<'_>, httpmock::Mock<'_>) {
+	let seen = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+	let failed = server.mock(|when, then| {
+		when.method(POST)
+			.path("/repos/acme/widgets/git/trees")
+			.is_true(move |_| seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) < failures);
+		then.status(502).body("Bad Gateway");
+	});
+	let created = server.mock(|when, then| {
+		when.method(POST).path("/repos/acme/widgets/git/trees");
+		then.status(201).json_body(json!({ "sha": "release_tree" }));
+	});
+	(failed, created)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn create_release_tree_resends_writes_that_github_failed() {
+	let server = MockServer::start();
+	let base_commit = mock_release_tree_base_commit(&server);
+	let (failed, created) = mock_failing_tree(&server, 2);
+
+	let result =
+		create_text_release_tree_with_failure_retries(&server.base_url(), &[Duration::ZERO; 3])
+			.await;
+
+	base_commit.assert();
+	failed.assert_calls(2);
+	created.assert_calls(1);
+	assert_eq!(
+		result.unwrap_or_else(|error| panic!("create release tree: {error}")),
+		ReleaseTree::Created("release_tree".to_string())
+	);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn create_release_tree_reports_a_failure_that_outlasts_its_retries() {
+	let server = MockServer::start();
+	let base_commit = mock_release_tree_base_commit(&server);
+	let (failed, created) = mock_failing_tree(&server, usize::MAX);
+
+	let result =
+		create_text_release_tree_with_failure_retries(&server.base_url(), &[Duration::ZERO; 2])
+			.await;
+
+	base_commit.assert();
+	failed.assert_calls(3);
+	created.assert_calls(0);
+	let error = result
+		.err()
+		.map(|error| error.to_string())
+		.unwrap_or_default();
+	assert!(
+		error.contains("/repos/acme/widgets/git/trees") && error.contains("status 502"),
+		"error names the request and GitHub's status: {error}"
+	);
+}
+
+/// Serve the base commit, drop the connection of the first `dropped` tree
+/// requests without an answer, and create `release_tree` for later ones.
+///
+/// `httpmock` always answers, so a dropped connection needs its own listener.
+fn serve_tree_after_dropped_connections(dropped: usize) -> String {
+	use std::io::Read;
+	use std::io::Write;
+
+	let listener =
+		std::net::TcpListener::bind("127.0.0.1:0").unwrap_or_else(|error| panic!("bind: {error}"));
+	let address = listener
+		.local_addr()
+		.unwrap_or_else(|error| panic!("address: {error}"));
+
+	std::thread::spawn(move || {
+		let mut remaining = dropped;
+
+		for mut stream in listener.incoming().flatten() {
+			let mut request = vec![0; 64 * 1024];
+			let length = stream.read(&mut request).unwrap_or_default();
+			let is_tree = request[..length].starts_with(b"POST");
+
+			if is_tree && remaining > 0 {
+				remaining -= 1;
+				continue;
+			}
+
+			let body = if is_tree {
+				json!({ "sha": "release_tree" })
+			} else {
+				json!({
+					"sha": "base123",
+					"message": "base",
+					"tree": { "sha": "base_tree" },
+					"parents": [],
+					"verification": { "verified": true, "reason": "valid" },
+				})
+			}
+			.to_string();
+			let response = format!(
+				"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+				body.len()
+			);
+			stream
+				.write_all(response.as_bytes())
+				.unwrap_or_else(|error| panic!("respond: {error}"));
+		}
+	});
+
+	format!("http://{address}")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn create_release_tree_resends_writes_that_lost_their_connection() {
+	let base_url = serve_tree_after_dropped_connections(1);
+
+	let result =
+		create_text_release_tree_with_failure_retries(&base_url, &[Duration::ZERO; 1]).await;
+
+	assert_eq!(
+		result.unwrap_or_else(|error| panic!("create release tree: {error}")),
+		ReleaseTree::Created("release_tree".to_string())
+	);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn create_release_tree_reports_a_connection_that_keeps_dropping() {
+	let base_url = serve_tree_after_dropped_connections(usize::MAX);
+
+	let result =
+		create_text_release_tree_with_failure_retries(&base_url, &[Duration::ZERO; 1]).await;
+
+	let error = result
+		.err()
+		.map(|error| error.to_string())
+		.unwrap_or_default();
+	assert!(
+		error.contains("GitHub API POST `/repos/acme/widgets/git/trees` failed"),
+		"error names the request: {error}"
 	);
 }
 
@@ -4920,6 +5091,7 @@ async fn create_release_tree_reports_a_persistent_rate_limit_as_a_rate_limit() {
 				inline_bytes_per_request: RELEASE_TREE_INLINE_BYTES_PER_REQUEST,
 				rate_limit_retry_delays: &[Duration::ZERO; 2],
 				rate_limit_max_wait: RELEASE_TREE_RATE_LIMIT_MAX_WAIT,
+				failure_retry_delays: &[],
 			},
 		),
 	)
@@ -4986,6 +5158,7 @@ async fn create_release_tree_waits_as_long_as_retry_after_asks() {
 				inline_bytes_per_request: RELEASE_TREE_INLINE_BYTES_PER_REQUEST,
 				rate_limit_retry_delays: &[Duration::from_secs(3600)],
 				rate_limit_max_wait: Duration::from_secs(1),
+				failure_retry_delays: &[],
 			},
 		),
 	)
@@ -5019,6 +5192,7 @@ async fn create_release_tree_stops_when_github_asks_for_too_long_a_wait() {
 				inline_bytes_per_request: RELEASE_TREE_INLINE_BYTES_PER_REQUEST,
 				rate_limit_retry_delays: &[Duration::ZERO],
 				rate_limit_max_wait: Duration::from_secs(300),
+				failure_retry_delays: &[],
 			},
 		),
 	)

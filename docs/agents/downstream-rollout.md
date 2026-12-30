@@ -46,6 +46,16 @@ gh pr list --repo monochange/monochange --state open \
   --json number,title,headRefName,statusCheckRollup
 ```
 
+The release PR should never be the first place a check fails:
+
+- Every pull request runs `lint`, `test`, and the `app-ci` jobs on the tree the next release PR would hold as well as on its own changes. The `release-tree` action in `.github/actions/release-tree` prepares that tree. A failing `lint release tree` or `test release tree` job means the merge would break the release PR.
+- The `build` jobs compile the CLI for every published target, and pull requests that change `app/native` or its inputs build both phone apps.
+- Preparing a release only updates workspace packages in the lockfiles. Upgrade third-party dependencies in their own pull request.
+- `retry-lost-checks.yml` runs jobs again that GitHub cancelled because no runner was free, and gives any other failed release PR check one more try.
+- `release-pr/up-to-date-with-main` stays pending between a merge to `main` and the refresh of the release PR.
+
+Treat a red check that remains after its retry as a real defect, and fix it in a pull request to `main`.
+
 A release PR is ready to hand to the maintainer when every check is `SUCCESS`. On success the merge is a squash merge; the repository permits only squash merges.
 
 After the maintainer merges, the same push triggers `release-post-merge`, which tags the release, creates the draft GitHub release, and dispatches `publish.yml`. Verify the result:
