@@ -16,12 +16,18 @@ on:
 permissions:
   contents: read
 
+# Editing only the title or body of a pull request starts a run too, and the
+# release bot does that right after every push. Such a run gets its own group,
+# so it cannot cancel the checks of the same commit, and skips every job. The
+# required jobs take another name in it, because GitHub counts a skipped required
+# check as passed. A skipped matrix job is already named just `build`.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}${{ github.event.action == 'edited' && !github.event.changes.base && '-text-edit' || '' }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   security:
+    if: github.event.action != 'edited' || github.event.changes.base
     timeout-minutes: 5
     runs-on: ubuntu-latest
     permissions:
@@ -43,7 +49,8 @@ jobs:
   # `lint` and `test` are the names the main ruleset requires. Each one passes
   # only when its checks passed on every tree.
   lint:
-    if: always()
+    name: ${{ github.event.action == 'edited' && !github.event.changes.base && 'lint (text edit)' || 'lint' }}
+    if: always() && (github.event.action != 'edited' || github.event.changes.base)
     needs: lint-tree
     timeout-minutes: 5
     runs-on: ubuntu-latest
@@ -54,7 +61,8 @@ jobs:
         run: test "$RESULT" = success
 
   test:
-    if: always()
+    name: ${{ github.event.action == 'edited' && !github.event.changes.base && 'test (text edit)' || 'test' }}
+    if: always() && (github.event.action != 'edited' || github.event.changes.base)
     needs: test-tree
     timeout-minutes: 5
     runs-on: ubuntu-latest
@@ -66,6 +74,7 @@ jobs:
 
   lint-tree:
     name: lint ${{ matrix.tree }} tree
+    if: github.event.action != 'edited' || github.event.changes.base
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -209,6 +218,7 @@ jobs:
 
   test-tree:
     name: test ${{ matrix.tree }} tree
+    if: github.event.action != 'edited' || github.event.changes.base
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -298,6 +308,7 @@ jobs:
           check_clients
 
   build:
+    if: github.event.action != 'edited' || github.event.changes.base
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -374,6 +385,8 @@ jobs:
   # This check is required before queue entry. A merge_group does not identify
   # the original reviewed head of each PR in a batch.
   coverage:
+    name: ${{ github.event.action == 'edited' && !github.event.changes.base && 'coverage (text edit)' || 'coverage' }}
+    if: github.event.action != 'edited' || github.event.changes.base
     timeout-minutes: 60
     runs-on: ubuntu-latest
     permissions:

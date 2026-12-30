@@ -122,7 +122,11 @@ export async function retryLostChecks(github: GitHub, repository: string): Promi
 				`actions/runs?head_sha=${head.sha}&per_page=100`,
 			)) as { workflow_runs: Run[] };
 			// A tag shares its commit with `main`, and its runs publish a release.
-			const own = newestRuns(runs.filter((run) => run.head_branch === head.branch));
+			// Editing a pull request's text adds a run that skips every job, which
+			// must not hide the run that did the checks.
+			const own = newestRuns(
+				runs.filter((run) => run.head_branch === head.branch && run.conclusion !== "skipped"),
+			);
 
 			return Promise.all(
 				own.map(async (run) => {

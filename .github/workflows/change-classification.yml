@@ -12,7 +12,10 @@ on:
 
 concurrency:
   group: change-classification-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  # Labels and edits start more runs for the same commit. Let the current one
+  # finish, because a cancelled check stays on the pull request as a failure.
+  # GitHub keeps only the newest waiting run.
+  cancel-in-progress: false
 
 jobs:
   classify:

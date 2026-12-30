@@ -73,6 +73,13 @@ it.each([
 	expect(api.post).not.toHaveBeenCalled();
 });
 
+it("looks past the skipped run that an edited description adds", async () => {
+	const edited = { ...run, id: 11, conclusion: "skipped" };
+	const api = github(run.head_branch, [edited, run], [passed, lost]);
+	await expect(retryLostChecks(api, repository)).resolves.toHaveLength(1);
+	expect(api.post.mock.calls).toEqual([["actions/runs/10/rerun-failed-jobs"]]);
+});
+
 it("only looks at the newest run of a workflow", async () => {
 	const newer = { ...run, id: 11, conclusion: "success" };
 	const api = github(run.head_branch, [run, newer, { ...run, id: 9 }], [lost]);
