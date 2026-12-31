@@ -545,10 +545,10 @@ async fn the_rust_client_reports_with_app_data_and_follows_the_item() {
 			.conversation;
 		assert_eq!(client.conversation(&draft.id).await.unwrap(), draft);
 
-		let stale = client.submit(&first.conversation).await.unwrap_err();
+		let conflict = client.submit(&first.conversation).await.unwrap_err();
 		assert!(
-			matches!(&stale, FeedbackError::Refused { status: 409, code, .. } if code == "conflict"),
-			"{stale:?}"
+			matches!(&conflict, FeedbackError::Refused { status: 409, code, .. } if code == "conflict"),
+			"{conflict:?}"
 		);
 
 		let receipt = client.submit(&draft).await.unwrap();

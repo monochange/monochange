@@ -29,9 +29,6 @@ flags:
   monochange_ecmascript:
     paths:
       - crates/monochange_ecmascript
-  monochange_feedback_client:
-    paths:
-      - crates/monochange_feedback_client
   monochange_gitea:
     paths:
       - crates/monochange_gitea
