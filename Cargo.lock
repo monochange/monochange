@@ -1925,6 +1925,7 @@ dependencies = [
  "monochange_dart",
  "monochange_deno",
  "monochange_ecmascript",
+ "monochange_feedback_client",
  "monochange_forgejo",
  "monochange_gitea",
  "monochange_github",
@@ -2120,6 +2121,17 @@ name = "monochange_ecmascript"
 version = "0.27.1"
 dependencies = [
  "monochange_core",
+]
+
+[[package]]
+name = "monochange_feedback_client"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.24",
+ "tokio",
+ "urlencoding",
 ]
 
 [[package]]

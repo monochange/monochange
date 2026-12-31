@@ -16,6 +16,7 @@ doc_comment::doctest!("../../crates/monochange_changelog/readme.md");
 doc_comment::doctest!("../../crates/monochange_classification/readme.md");
 doc_comment::doctest!("../../crates/monochange_cocoapods/readme.md");
 doc_comment::doctest!("../../crates/monochange_ecmascript/readme.md");
+doc_comment::doctest!("../../crates/monochange_feedback_client/readme.md");
 doc_comment::doctest!("../../crates/monochange_forgejo/readme.md");
 doc_comment::doctest!("../../crates/monochange_gitea/readme.md");
 doc_comment::doctest!("../../crates/monochange_gitlab/readme.md");

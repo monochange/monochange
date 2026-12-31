@@ -1,0 +1,345 @@
+{
+	"endpoint": "https://monochange.example",
+	"project": 7,
+	"token": "session-token",
+	"context": {
+		"route": "/settings?tab=billing#export",
+		"app_version": "1.4.0",
+		"locale": "en-GB",
+		"element": {
+			"selector": "#export",
+			"label": "Export"
+		}
+	},
+	"calls": [
+		{
+			"call": "suggest",
+			"idempotent": false,
+			"rpc": {
+				"method": "POST",
+				"url": "https://monochange.example/api/feedback_sdk_suggestions?project=7",
+				"body": {
+					"project": 7,
+					"input": {
+						"text": "CSV"
+					}
+				}
+			},
+			"rest": {
+				"method": "POST",
+				"url": "https://monochange.example/api/v1/feedback/7/suggestions",
+				"body": {
+					"text": "CSV"
+				}
+			},
+			"answer": {
+				"reply": "Choose a request",
+				"similar": [
+					{
+						"id": "fb-3",
+						"title": "Export invoices",
+						"status": "Collecting votes",
+						"votes": 4,
+						"voted": false
+					}
+				],
+				"mode": "basic"
+			}
+		},
+		{
+			"call": "start_conversation",
+			"idempotent": false,
+			"rpc": {
+				"method": "POST",
+				"url": "https://monochange.example/api/feedback_sdk_create_conversation?project=7",
+				"body": {
+					"project": 7,
+					"input": {
+						"message": "Export CSV",
+						"kind": "feature_request",
+						"context": {
+							"route": "/settings",
+							"app_version": "1.4.0",
+							"locale": "en-GB",
+							"element": {
+								"selector": "#export",
+								"label": "Export"
+							}
+						}
+					}
+				}
+			},
+			"rest": {
+				"method": "POST",
+				"url": "https://monochange.example/api/v1/feedback/7/conversations",
+				"body": {
+					"message": "Export CSV",
+					"kind": "feature_request",
+					"context": {
+						"route": "/settings",
+						"app_version": "1.4.0",
+						"locale": "en-GB",
+						"element": {
+							"selector": "#export",
+							"label": "Export"
+						}
+					}
+				}
+			},
+			"answer": {
+				"conversation": {
+					"id": "draft/1",
+					"version": 2,
+					"kind": "feature_request",
+					"messages": [
+						{
+							"role": "user",
+							"body": "Export CSV"
+						},
+						{
+							"role": "assistant",
+							"body": "Which columns?"
+						}
+					]
+				},
+				"similar": [
+					{
+						"id": "fb-3",
+						"title": "Export invoices",
+						"status": "Collecting votes",
+						"votes": 4,
+						"voted": false
+					}
+				],
+				"mode": "basic"
+			}
+		},
+		{
+			"call": "conversation",
+			"idempotent": false,
+			"rpc": {
+				"method": "POST",
+				"url": "https://monochange.example/api/feedback_sdk_conversation?project=7",
+				"body": {
+					"project": 7,
+					"id": "draft/1"
+				}
+			},
+			"rest": {
+				"method": "GET",
+				"url": "https://monochange.example/api/v1/feedback/7/conversations/draft%2F1",
+				"body": null
+			},
+			"answer": {
+				"conversation": {
+					"id": "draft/1",
+					"version": 2,
+					"kind": "feature_request",
+					"messages": [
+						{
+							"role": "user",
+							"body": "Export CSV"
+						},
+						{
+							"role": "assistant",
+							"body": "Which columns?"
+						}
+					]
+				}
+			}
+		},
+		{
+			"call": "send_message",
+			"idempotent": false,
+			"rpc": {
+				"method": "POST",
+				"url": "https://monochange.example/api/feedback_sdk_conversation_message?project=7",
+				"body": {
+					"project": 7,
+					"id": "draft/1",
+					"input": {
+						"body": "Monthly",
+						"version": 2
+					}
+				}
+			},
+			"rest": {
+				"method": "POST",
+				"url": "https://monochange.example/api/v1/feedback/7/conversations/draft%2F1/messages",
+				"body": {
+					"body": "Monthly",
+					"version": 2
+				}
+			},
+			"answer": {
+				"conversation": {
+					"id": "draft/1",
+					"version": 2,
+					"kind": "feature_request",
+					"messages": [
+						{
+							"role": "user",
+							"body": "Export CSV"
+						},
+						{
+							"role": "assistant",
+							"body": "Which columns?"
+						}
+					]
+				},
+				"similar": [
+					{
+						"id": "fb-3",
+						"title": "Export invoices",
+						"status": "Collecting votes",
+						"votes": 4,
+						"voted": false
+					}
+				],
+				"mode": "basic"
+			}
+		},
+		{
+			"call": "submit",
+			"idempotent": true,
+			"rpc": {
+				"method": "POST",
+				"url": "https://monochange.example/api/feedback_sdk_submit?project=7",
+				"body": {
+					"project": 7,
+					"input": {
+						"conversation": "draft/1",
+						"version": 2
+					}
+				}
+			},
+			"rest": {
+				"method": "POST",
+				"url": "https://monochange.example/api/v1/feedback/7/items",
+				"body": {
+					"conversation": "draft/1",
+					"version": 2
+				}
+			},
+			"answer": {
+				"id": "fb-1",
+				"stage": "discussing"
+			}
+		},
+		{
+			"call": "item",
+			"idempotent": false,
+			"rpc": {
+				"method": "POST",
+				"url": "https://monochange.example/api/feedback_sdk_item?project=7",
+				"body": {
+					"project": 7,
+					"id": "fb-1"
+				}
+			},
+			"rest": {
+				"method": "GET",
+				"url": "https://monochange.example/api/v1/feedback/7/items/fb-1",
+				"body": null
+			},
+			"answer": {
+				"id": "fb-1",
+				"stage": "shipped",
+				"title": "Export CSV",
+				"status": "Shipped",
+				"votes": 5,
+				"voted": true,
+				"messages": [
+					{
+						"author": "maintainer",
+						"body": "Out now",
+						"attachments": 0
+					}
+				],
+				"update": {
+					"title": "Export CSV",
+					"body": "It shipped.",
+					"links": [
+						{
+							"type": "release_notes",
+							"url": "https://example.com/notes"
+						}
+					],
+					"technical_detail": null
+				}
+			}
+		},
+		{
+			"call": "reply",
+			"idempotent": false,
+			"rpc": {
+				"method": "POST",
+				"url": "https://monochange.example/api/feedback_sdk_reply?project=7",
+				"body": {
+					"project": 7,
+					"id": "fb-1",
+					"input": {
+						"body": "Thanks"
+					}
+				}
+			},
+			"rest": {
+				"method": "POST",
+				"url": "https://monochange.example/api/v1/feedback/7/items/fb-1/messages",
+				"body": {
+					"body": "Thanks"
+				}
+			},
+			"answer": {
+				"id": "fb-1",
+				"stage": "discussing"
+			}
+		},
+		{
+			"call": "vote",
+			"idempotent": false,
+			"rpc": {
+				"method": "POST",
+				"url": "https://monochange.example/api/feedback_sdk_vote?project=7",
+				"body": {
+					"project": 7,
+					"id": "fb-1",
+					"voted": true
+				}
+			},
+			"rest": {
+				"method": "PUT",
+				"url": "https://monochange.example/api/v1/feedback/7/items/fb-1/vote",
+				"body": null
+			},
+			"answer": {
+				"id": "fb-1",
+				"votes": 5,
+				"voted": true
+			}
+		},
+		{
+			"call": "retract_vote",
+			"idempotent": false,
+			"rpc": {
+				"method": "POST",
+				"url": "https://monochange.example/api/feedback_sdk_vote?project=7",
+				"body": {
+					"project": 7,
+					"id": "fb-1",
+					"voted": false
+				}
+			},
+			"rest": {
+				"method": "DELETE",
+				"url": "https://monochange.example/api/v1/feedback/7/items/fb-1/vote",
+				"body": null
+			},
+			"answer": {
+				"id": "fb-1",
+				"votes": 4,
+				"voted": false
+			}
+		}
+	]
+}

@@ -81,6 +81,7 @@ monochange_core = { version = "0.27.1", path = "./crates/monochange_core" }
 monochange_dart = { version = "0.27.1", path = "./crates/monochange_dart" }
 monochange_deno = { version = "0.27.1", path = "./crates/monochange_deno" }
 monochange_ecmascript = { version = "0.27.1", path = "./crates/monochange_ecmascript" }
+monochange_feedback_client = { version = "0.0.0", path = "./crates/monochange_feedback_client" }
 monochange_forgejo = { version = "0.27.1", path = "./crates/monochange_forgejo" }
 monochange_gitea = { version = "0.27.1", path = "./crates/monochange_gitea" }
 monochange_github = { version = "0.27.1", path = "./crates/monochange_github" }
