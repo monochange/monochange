@@ -3,12 +3,23 @@
 
 use serde::Deserialize;
 use serde::Serialize;
+use serde_json::Map;
+use serde_json::Value;
+use serde_json::json;
 use thiserror::Error;
+
+use crate::disclosure::RepositoryVisibility;
+use crate::disclosure::Surface;
+use crate::disclosure::redact_object;
 
 /// Longest description the pipeline accepts. Long enough for a detailed bug
 /// report, short enough that one submission cannot flood triage or the
 /// maintainer dashboard.
 pub const MAX_DESCRIPTION_CHARS: usize = 4_000;
+
+/// Largest [`PageContext::app`] object, as bytes of compact JSON. Room for the
+/// exact state of a game or editor, not for a save file.
+pub const MAX_APP_BYTES: usize = 4_096;
 
 /// What the submitter believes they are reporting. Triage may reclassify.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -41,6 +52,26 @@ pub struct PageContext {
 	pub app_version: Option<String>,
 	pub locale: Option<String>,
 	pub element: Option<PinnedElement>,
+	/// What only the app understands, such as a game's level, tick, and seed.
+	/// The pipeline never interprets it: it bounds, screens, redacts, and shows
+	/// it. Left out when absent, so stored state and the brief versions computed
+	/// from it do not change for apps that send none.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub app: Option<Map<String, Value>>,
+}
+
+impl PageContext {
+	/// The context as readers of `surface` may see its app data.
+	#[must_use]
+	pub fn with_app_redacted(&self, surface: Surface, visibility: RepositoryVisibility) -> Self {
+		Self {
+			app: self
+				.app
+				.as_ref()
+				.map(|app| redact_object(app, surface, visibility)),
+			..self.clone()
+		}
+	}
 }
 
 /// Evidence attached by the widget. Media bytes live in object storage; the
@@ -109,6 +140,17 @@ pub enum IntakeError {
 }
 
 impl FeedbackSubmission {
+	/// Everything free-form in the submission, for [`screen_untrusted`]: an
+	/// issue carries the app data to the same readers as the description.
+	///
+	/// [`screen_untrusted`]: crate::screen_untrusted
+	pub fn untrusted_text(&self) -> String {
+		match self.page.as_ref().and_then(|page| page.app.as_ref()) {
+			Some(app) => format!("{}\n{}", self.description, json!(app)),
+			None => self.description.clone(),
+		}
+	}
+
 	/// Rejects submissions the pipeline cannot process. Runs before anything
 	/// is stored so malformed input never reaches triage.
 	pub fn validate(&self) -> Result<(), IntakeError> {

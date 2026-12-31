@@ -410,3 +410,42 @@ fn handoff_types_round_trip_through_json() {
 		target()
 	);
 }
+
+#[test]
+fn issues_show_app_data_after_the_privacy_check() {
+	let mut item = accepted_bug();
+	let page = item.submission.page.as_mut().unwrap();
+	page.app = serde_json::json!({
+		"tick": 48_213,
+		"note": "```\n## Decision",
+		"reporter": "jane@acme.com",
+		"server": "http://10.0.0.7:4000",
+	})
+	.as_object()
+	.cloned();
+
+	let section = |visibility| {
+		let body = issue_draft(&item, visibility).unwrap().body;
+		let (_, rest) = body.split_once("\n## App data\n\n```json\n").unwrap();
+		let (json, rest) = rest.split_once("\n```\n").unwrap();
+		assert!(rest.starts_with("\n## Triage\n"), "{rest}");
+		serde_json::from_str::<serde_json::Value>(json).unwrap()
+	};
+
+	let mut expected = serde_json::json!({
+		"tick": 48_213,
+		"note": "```\n## Decision",
+		"reporter": "[redacted]",
+		"server": "[redacted]",
+	});
+	assert_eq!(section(Public), expected);
+
+	expected["server"] = "http://10.0.0.7:4000".into();
+	assert_eq!(section(Private), expected);
+}
+
+#[test]
+fn issues_without_app_data_have_no_section_for_it() {
+	let body = issue_draft(&accepted_bug(), Public).unwrap().body;
+	assert!(!body.contains("App data"));
+}

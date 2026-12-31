@@ -42,6 +42,7 @@
 		"**/.dart_tool/**",
 		"**/build/**",
 		".templates/**",
+		"**/.templates/**",
 		"**/dist",
 		"docs/book",
 		".devenv/**",

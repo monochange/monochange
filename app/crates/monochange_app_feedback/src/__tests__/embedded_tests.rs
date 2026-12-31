@@ -153,7 +153,13 @@ fn registrations_are_bounded_and_salts_survive_new_integrations_and_rotation() {
 	let mut other = integration();
 	other.id = "mobile".into();
 
-	state.register(other, "different-salt").unwrap();
+	other.surfaces.push(ClientSurface::Desktop);
+	state.register(other.clone(), "different-salt").unwrap();
+	other.surfaces.push(ClientSurface::Desktop);
+	assert_eq!(
+		state.register(other, "salt"),
+		Err(EmbeddedError::Invalid("integration"))
+	);
 	assert_eq!(state.identity_salt, "salt");
 	assert_eq!(
 		state.rotate("missing", "digest", false),
@@ -179,6 +185,15 @@ fn tokens_cannot_exceed_their_lifetime_surface_or_capacity() {
 	state.integrations[0].surfaces = vec![ClientSurface::Mobile];
 	assert!(state.issue_session(session(), 0).is_err());
 	state.integrations[0].surfaces.push(ClientSurface::Web);
+
+	let mut desktop = session();
+	desktop.surface = ClientSurface::Desktop;
+	assert_eq!(
+		state.issue_session(desktop.clone(), 0),
+		Err(EmbeddedError::Invalid("feedback session"))
+	);
+	state.integrations[0].surfaces.push(ClientSurface::Desktop);
+	state.issue_session(desktop, 0).unwrap();
 
 	state.sessions = vec![session(); 4096];
 	assert_eq!(
@@ -324,6 +339,7 @@ fn worker_pairing_is_expiring_single_use_scoped_and_revocable() {
 #[test]
 fn source_context_never_accepts_url_queries_or_unbounded_metadata() {
 	let mut context = PageContext {
+		app: None,
 		route: "/invoices".into(),
 		element: None,
 		app_version: Some("1.0".into()),
@@ -344,6 +360,7 @@ fn empty_draft_identifiers_and_oversized_pinned_elements_are_invalid() {
 	invalid.id.clear();
 	assert!(state.create_conversation(invalid, 1).is_err());
 	let mut context = PageContext {
+		app: None,
 		route: "Invoices".into(),
 		app_version: None,
 		locale: None,
@@ -358,4 +375,42 @@ fn empty_draft_identifiers_and_oversized_pinned_elements_are_invalid() {
 
 	context.element.as_mut().unwrap().selector = "x".repeat(201);
 	assert!(validate_context(Some(&context)).is_err());
+}
+
+#[test]
+fn app_data_is_bounded_by_its_json_size() {
+	// `{"text":""}` is 11 bytes.
+	let sized = |bytes: usize| {
+		PageContext {
+			route: "/levels/3".into(),
+			app_version: None,
+			locale: None,
+			element: None,
+			app: serde_json::json!({"text": "x".repeat(bytes - 11)})
+				.as_object()
+				.cloned(),
+		}
+	};
+
+	assert!(validate_context(Some(&sized(4_096))).is_ok());
+	assert_eq!(
+		validate_context(Some(&sized(4_097)))
+			.unwrap_err()
+			.to_string(),
+		"invalid feedback input: the context's `app` object is larger than 4096 bytes of JSON"
+	);
+}
+
+#[test]
+fn context_stored_before_app_data_reads_and_writes_unchanged() {
+	let stored = serde_json::json!({
+		"route": "/invoices",
+		"app_version": null,
+		"locale": null,
+		"element": null,
+	});
+	let context: PageContext = serde_json::from_value(stored.clone()).unwrap();
+
+	assert_eq!(context.app, None);
+	assert_eq!(serde_json::to_value(&context).unwrap(), stored);
 }

@@ -23,6 +23,8 @@
 
 use serde::Deserialize;
 use serde::Serialize;
+use serde_json::Map;
+use serde_json::Value;
 use thiserror::Error;
 
 use crate::triage::ScreeningVerdict;
@@ -415,6 +417,44 @@ pub fn redact(text: &str, surface: Surface, visibility: RepositoryVisibility) ->
 		Some(REDACTED.to_owned())
 	});
 	Redaction { text, removed }
+}
+
+/// [`redact`] for data an app attached: every name and every text in it is
+/// checked by itself, so a token is found wherever the JSON puts it.
+///
+/// A value is also hidden when its name says it is a secret, because
+/// `{"password": "…"}` reveals what `password=…` does in prose.
+pub fn redact_object(
+	object: &Map<String, Value>,
+	surface: Surface,
+	visibility: RepositoryVisibility,
+) -> Map<String, Value> {
+	object
+		.iter()
+		.map(|(name, value)| {
+			let value = if is_secret(&format!("{name}=")) {
+				Value::from(REDACTED)
+			} else {
+				redact_value(value, surface, visibility)
+			};
+
+			(redact(name, surface, visibility).text, value)
+		})
+		.collect()
+}
+
+fn redact_value(value: &Value, surface: Surface, visibility: RepositoryVisibility) -> Value {
+	match value {
+		Value::String(text) => Value::from(redact(text, surface, visibility).text),
+		Value::Array(values) => {
+			values
+				.iter()
+				.map(|value| redact_value(value, surface, visibility))
+				.collect()
+		}
+		Value::Object(object) => Value::Object(redact_object(object, surface, visibility)),
+		Value::Null | Value::Bool(_) | Value::Number(_) => value.clone(),
+	}
 }
 
 #[derive(Debug, Clone, Copy)]

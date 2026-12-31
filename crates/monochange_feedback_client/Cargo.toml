@@ -1,0 +1,25 @@
+[package]
+name = "monochange_feedback_client"
+version = "0.0.0"
+categories = ["api-bindings", "game-development", "wasm"]
+documentation = "https://docs.rs/monochange_feedback_client"
+edition = { workspace = true }
+include = ["src/**/*.rs", "Cargo.toml", "readme.md"]
+keywords = ["feedback", "bug-report", "client", "wasm", "gamedev"]
+license = { workspace = true }
+readme = "readme.md"
+repository = { workspace = true }
+rust-version = { workspace = true }
+description = "Send product feedback to a monochange project from any Rust program, native or wasm"
+
+[dependencies]
+serde = { workspace = true, default-features = true }
+serde_json = { workspace = true, default-features = true }
+thiserror = { workspace = true, default-features = true }
+urlencoding = { workspace = true, default-features = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt"] }
+
+[lints]
+workspace = true

@@ -79,6 +79,7 @@ http-body = "1"
 httpmock = { workspace = true }
 insta = { version = "1", features = ["json", "filters"] }
 leptoskit_rpc = { workspace = true, default-features = false, features = ["ssr"] }
+monochange_feedback_client = { path = "../../../crates/monochange_feedback_client" }
 ring = "0.17"
 rsa = { version = "0.9", features = ["sha2"] }
 rstest = { workspace = true }

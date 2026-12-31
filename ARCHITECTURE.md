@@ -34,6 +34,7 @@
 - `crates/monochange_schema` owns versioned JSON wire contracts and generated JSON Schema assets for `monochange.toml`, `.monochange/overrides.toml`, and release records.
 - `crates/monochange_snapshot` owns framework-neutral CLI command-surface snapshots (`clap` extractor + foreign emitters) and semantic diffing.
 - `crates/monochange_telemetry` provides the local-only telemetry event sink.
+- `crates/monochange_feedback_client` sends product feedback from Rust programs. It depends on no other `monochange` crate, so a game or a browser build does not pull in the release tooling.
 - `crates/monochange_test_helpers` shares fixture and assertion helpers across unit tests.
 
 ### Adapter layer

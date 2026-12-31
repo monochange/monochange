@@ -39,6 +39,7 @@
 # Feedback
 
 - [Install feedback in a website or app](guide/feedback-widget.md)
+- [Send feedback from a Rust program](guide/feedback-rust.md)
 - [Connect a local or self-hosted feedback agent](guide/feedback-connected-agents.md)
 - [Build accepted feedback with an agent](guide/feedback-agent-builds.md)
 - [Share tasks with contributors](guide/feedback-shared-tasks.md)

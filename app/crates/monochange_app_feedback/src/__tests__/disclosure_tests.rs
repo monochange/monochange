@@ -15,6 +15,7 @@ use crate::disclosure::Sensitivity;
 use crate::disclosure::Surface;
 use crate::disclosure::classify_token;
 use crate::disclosure::redact;
+use crate::disclosure::redact_object;
 use crate::disclosure::sensitive_tokens;
 
 #[test]
@@ -365,4 +366,45 @@ fn disclosure_types_round_trip_through_json() {
 		serde_json::from_value::<Surface>(serde_json::to_value(Repository).unwrap()).unwrap(),
 		Repository
 	);
+}
+
+#[test]
+fn app_data_is_redacted_value_by_value() {
+	let app = serde_json::json!({
+		"tick": 48_213,
+		"paused": true,
+		"target": null,
+		"level": "vault north",
+		"save": "/app/src/save.rs",
+		"host": "https://staging.game.dev/match",
+		"notes": ["ask jane@acme.com", {"mail": "jane@acme.com"}],
+		"jane@acme.com": "owner",
+		"authToken": "abc",
+		"password": {"hint": "cat"},
+		"url": "wss://play.game.dev?token=abc",
+	});
+	let redacted = |surface, visibility| {
+		serde_json::Value::Object(redact_object(app.as_object().unwrap(), surface, visibility))
+	};
+
+	assert_eq!(
+		redacted(Surface::Repository, RepositoryVisibility::Public),
+		serde_json::json!({
+			"tick": 48_213,
+			"paused": true,
+			"target": null,
+			"level": "vault north",
+			"save": "/app/src/save.rs",
+			"host": "[redacted]",
+			"notes": ["ask [redacted]", {"mail": "[redacted]"}],
+			"[redacted]": "owner",
+			"authToken": "[redacted]",
+			"password": "[redacted]",
+			"url": "[redacted]",
+		}),
+	);
+
+	let private = redacted(Surface::Repository, RepositoryVisibility::Private);
+	assert_eq!(private["host"], "https://staging.game.dev/match");
+	assert_eq!(private["authToken"], "[redacted]");
 }

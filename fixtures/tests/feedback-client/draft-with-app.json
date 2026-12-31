@@ -1,0 +1,23 @@
+{
+	"kind": "bug_report",
+	"message": "I fell through the floor by the north door",
+	"context": {
+		"route": "/levels/3",
+		"app_version": "0.4.0",
+		"app": {
+			"level": "vault",
+			"tick": 48213,
+			"seed": 7,
+			"position": [
+				12.5,
+				0.0,
+				-3.25
+			],
+			"paused": true,
+			"companion": {
+				"name": "Zoë",
+				"health": null
+			}
+		}
+	}
+}

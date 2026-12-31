@@ -501,6 +501,14 @@ version_format = "namespaced"
 tag = true
 publish = { mode = "external" }
 
+# The Rust feedback client. `monochange_feedback` already names the Flutter
+# package above, in its ids and tags. Publishing stays off until a maintainer
+# claims the crate name and sets up trusted publishing for it.
+[package.monochange_feedback_client]
+path = "crates/monochange_feedback_client"
+version_format = "namespaced"
+publish = { enabled = false }
+
 [package.monochange_forgejo]
 path = "crates/monochange_forgejo"
 

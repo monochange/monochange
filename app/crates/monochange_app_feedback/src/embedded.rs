@@ -4,9 +4,11 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 use serde::Serialize;
+use serde_json::json;
 use thiserror::Error;
 
 use crate::FeedbackKind;
+use crate::MAX_APP_BYTES;
 use crate::PageContext;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -15,6 +17,8 @@ use crate::PageContext;
 pub enum ClientSurface {
 	Web,
 	Mobile,
+	/// A native desktop program. It is held to the same rules as `Mobile`.
+	Desktop,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -152,7 +156,7 @@ impl EmbeddedState {
 			|| integration.namespace.is_empty()
 			|| integration.namespace.len() > 120
 			|| integration.surfaces.is_empty()
-			|| integration.surfaces.len() > 2
+			|| integration.surfaces.len() > 3
 			|| integration.origins.len() > 20
 			|| integration.credential_hash.is_empty()
 			|| salt.is_empty()
@@ -451,6 +455,15 @@ pub fn validate_context(context: Option<&PageContext>) -> Result<(), EmbeddedErr
 			})) {
 		return Err(EmbeddedError::Invalid("screen context"));
 	}
+
+	if let Some(app) = context.and_then(|context| context.app.as_ref())
+		&& json!(app).to_string().len() > MAX_APP_BYTES
+	{
+		return Err(EmbeddedError::Invalid(
+			"the context's `app` object is larger than 4096 bytes of JSON",
+		));
+	}
+
 	Ok(())
 }
 
