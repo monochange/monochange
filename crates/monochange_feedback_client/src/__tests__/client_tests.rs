@@ -112,15 +112,15 @@ fn draft() -> Conversation {
 }
 
 fn settings() -> Context {
-	Context {
-		app_version: Some("1.4.0".to_owned()),
-		locale: Some("en-GB".to_owned()),
-		element: Some(Element {
-			selector: "#export".to_owned(),
-			label: Some("Export".to_owned()),
-		}),
-		..Context::new("/settings?tab=billing#export")
-	}
+	let mut context = Context::new("/settings?tab=billing#export");
+	context.app_version = Some("1.4.0".to_owned());
+	context.locale = Some("en-GB".to_owned());
+	context.element = Some(Element {
+		selector: "#export".to_owned(),
+		label: Some("Export".to_owned()),
+	});
+
+	context
 }
 
 /// Make the fixture's call named `call` with the values it expects.
@@ -386,6 +386,31 @@ async fn a_draft_without_context_sends_none() {
 		serde_json::from_str::<Value>(fake.sent.lock().unwrap()[0].body.as_deref().unwrap())
 			.unwrap(),
 		json!({"project": 7, "input": {"kind": "bug_report", "message": "The door sticks"}}),
+	);
+}
+
+/// The server's test posts the same file.
+#[tokio::test]
+async fn a_draft_carries_app_data_as_the_program_wrote_it() {
+	let draft = fixture("draft-with-app.json");
+	let mut context = Context::new("/levels/3");
+	context.app_version = Some("0.4.0".to_owned());
+	context.set_app(&draft["context"]["app"]).unwrap();
+
+	let fake = Fake::new([answer(200, &fixture("wire.json")["calls"][1]["answer"])]);
+	client(&fake)
+		.start_conversation(
+			FeedbackKind::BugReport,
+			"I fell through the floor by the north door",
+			Some(&context),
+		)
+		.await
+		.unwrap();
+
+	assert_eq!(
+		serde_json::from_str::<Value>(fake.sent.lock().unwrap()[0].body.as_deref().unwrap())
+			.unwrap(),
+		json!({"project": 7, "input": draft}),
 	);
 }
 

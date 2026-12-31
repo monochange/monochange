@@ -2371,3 +2371,113 @@ async fn read_only_embedded_endpoints_avoid_state_writes_and_enforce_quotas() {
 		"combined persisted (55) + in-memory (5) read quota must reject the 61st call"
 	);
 }
+
+fn client_fixture(name: &str) -> Value {
+	let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+		.join("../../../fixtures/tests/feedback-client")
+		.join(name);
+
+	serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+}
+
+/// Post `draft` from a native client and return the session's token too.
+async fn native_draft(
+	state: &AppState,
+	integration: &admin::IssuedCredential,
+	draft: Value,
+) -> (String, StatusCode, Value) {
+	let (_, session) = request(
+		state,
+		"POST",
+		"/sessions",
+		&integration.token,
+		None,
+		json!({"user_id":"player","surface":"mobile"}),
+	)
+	.await;
+	let token = session["token"].as_str().unwrap().to_owned();
+	let (status, answer) = request(state, "POST", "/conversations", &token, None, draft).await;
+
+	(token, status, answer)
+}
+
+#[tokio::test]
+async fn drafts_with_and_without_app_data_are_stored_as_sent() {
+	let (state, _, integration) = setup().await;
+	let old = client_fixture("wire.json")["calls"][1]["rest"]["body"].clone();
+	assert_eq!(old["context"].get("app"), None);
+	let new = client_fixture("draft-with-app.json");
+
+	for draft in [old, new] {
+		let (_, status, answer) = native_draft(&state, &integration, draft.clone()).await;
+
+		assert_eq!(status, StatusCode::OK, "{answer}");
+		assert_eq!(
+			answer["conversation"]["context"].get("app"),
+			draft["context"].get("app"),
+		);
+	}
+}
+
+#[tokio::test]
+async fn app_data_that_is_too_large_is_refused_with_the_limit() {
+	let (state, scope, integration) = setup().await;
+	let mut draft = client_fixture("draft-with-app.json");
+	draft["context"]["app"] = json!({"save": "x".repeat(4_096)});
+
+	let (_, status, answer) = native_draft(&state, &integration, draft).await;
+
+	assert_eq!(status, StatusCode::BAD_REQUEST);
+	assert_eq!(
+		answer,
+		json!({
+			"code": "invalid_input",
+			"message": "invalid feedback input: the context's `app` object is larger than 4096 bytes of JSON",
+		})
+	);
+	let loaded = crate::feedback::load(&state, &scope).await.unwrap();
+	assert!(loaded.service.embedded().conversations.is_empty());
+}
+
+#[tokio::test]
+async fn planning_briefs_carry_app_data_after_the_privacy_check() {
+	let (mut state, scope, integration) = setup().await;
+	let server = httpmock::MockServer::start_async().await;
+	repository_access(&mut state, &server).await;
+	let mut draft = client_fixture("draft-with-app.json");
+	draft["context"]["app"]["host"] = json!("http://10.0.0.7:4000");
+	draft["context"]["app"]["session_token"] = json!("abc123");
+
+	let (token, _, answer) = native_draft(&state, &integration, draft).await;
+	let id = answer["conversation"]["id"].as_str().unwrap();
+	let (_, answer) = request(
+		&state,
+		"POST",
+		&format!("/conversations/{id}/messages"),
+		&token,
+		None,
+		json!({"body":"It happens every time","version":1}),
+	)
+	.await;
+	let (_, receipt) = request(
+		&state,
+		"POST",
+		"/items",
+		&token,
+		None,
+		json!({"conversation":id,"version":answer["conversation"]["version"]}),
+	)
+	.await;
+	assert_eq!(receipt["stage"], "voting", "{receipt}");
+
+	let item = receipt["id"].as_str().unwrap();
+	let job = admin::queue_plan(&state, &scope, item, "acme/web")
+		.await
+		.unwrap();
+	let loaded = crate::feedback::load(&state, &scope).await.unwrap();
+	let brief = &loaded.service.planning().job(&job).unwrap().brief;
+
+	assert!(brief.text.contains("48213"), "{}", brief.text);
+	assert!(!brief.text.contains("10.0.0.7"), "{}", brief.text);
+	assert!(!brief.text.contains("abc123"), "{}", brief.text);
+}

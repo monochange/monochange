@@ -14,6 +14,7 @@ use monochange_app_feedback::TriageReport;
 use monochange_projects::site::forms;
 use monochange_projects::site::forms::Submit;
 use monochange_projects::site::icons;
+use serde_json::json;
 
 use super::Answer;
 use super::Attempt;
@@ -184,6 +185,18 @@ impl<'a> Card<'a> {
 			);
 		let context =
 			block("Context").child(list(&context_lines(item, self.view.acceptance_threshold)));
+		let app = item
+			.submission
+			.page
+			.as_ref()
+			.and_then(|page| page.app.as_ref())
+			.map(|app| {
+				block("App data").child(
+					html::p()
+						.class("console-quote")
+						.text(format!("{:#}", json!(app))),
+				)
+			});
 		let discussion = (!item.discussion.is_empty()).then(|| {
 			block("Discussion").children(
 				item.discussion
@@ -208,6 +221,7 @@ impl<'a> Card<'a> {
 			)
 			.child(report)
 			.child(context)
+			.child_opt(app)
 			.child_opt(item.triage.as_ref().map(triage))
 			.child(self.shown())
 			.child_opt(discussion)

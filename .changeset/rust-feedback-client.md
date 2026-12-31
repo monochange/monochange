@@ -26,3 +26,4 @@ let item = client.item(&receipt.id).await?;
 - Tokens are held in `Secret`, which has no `Display` or `Serialize` and prints as `[redacted]`. `Session::from_json` never quotes the body it refuses.
 - Calls take `&mut self`, so `reset()` on logout cannot run while the previous user's request is in flight.
 - The idempotency key comes from the draft's id and version. A retry repeats it, including after the program restarts.
+- `Context::set_app` attaches up to 4096 bytes of the program's own JSON to a report. A larger object is refused before anything is sent: `the app data is 4097 bytes of JSON; at most 4096 are allowed`.

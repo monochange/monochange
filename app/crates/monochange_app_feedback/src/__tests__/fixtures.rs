@@ -36,6 +36,7 @@ pub fn screenshot(media_id: &str) -> Attachment {
 
 pub fn page(route: &str, version: Option<&str>) -> PageContext {
 	PageContext {
+		app: None,
 		route: route.to_owned(),
 		app_version: version.map(str::to_owned),
 		locale: None,

@@ -18,6 +18,7 @@ use std::fmt::Write as _;
 
 use serde::Deserialize;
 use serde::Serialize;
+use serde_json::json;
 use thiserror::Error;
 
 use crate::disclosure::DisclosureError;
@@ -27,6 +28,7 @@ use crate::disclosure::OutboundDraft;
 use crate::disclosure::RepositoryVisibility;
 use crate::disclosure::Surface;
 use crate::disclosure::redact;
+use crate::disclosure::redact_object;
 use crate::discussion::Actor;
 use crate::pipeline::FeedbackItem;
 use crate::pipeline::Stage;
@@ -224,6 +226,17 @@ pub fn issue_draft(
 			body,
 			"- Attachments: {attachments} (open them from the feedback dashboard)"
 		);
+	}
+
+	if let Some(app) = item
+		.submission
+		.page
+		.as_ref()
+		.and_then(|page| page.app.as_ref())
+	{
+		// JSON escapes line breaks, so no value can close the fence.
+		let app = redact_object(app, Surface::Repository, visibility);
+		let _ = writeln!(body, "\n## App data\n\n```json\n{:#}\n```", json!(app));
 	}
 
 	body.push_str("\n## Triage\n\n");

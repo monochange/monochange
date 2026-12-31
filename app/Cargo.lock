@@ -3597,6 +3597,7 @@ dependencies = [
  "monochange_app_feedback",
  "monochange_backend",
  "monochange_core",
+ "monochange_feedback_client",
  "monochange_projects",
  "monochange_shared",
  "pulldown-cmark",
@@ -3736,6 +3737,16 @@ dependencies = [
  "thiserror",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "monochange_feedback_client"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror",
+ "urlencoding",
 ]
 
 [[package]]

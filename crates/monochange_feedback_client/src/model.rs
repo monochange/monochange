@@ -3,6 +3,11 @@
 use serde::Deserialize;
 use serde::Serialize;
 use serde::Serializer;
+use serde_json::Map;
+use serde_json::Value;
+use serde_json::json;
+
+use crate::FeedbackError;
 
 /// What the user is reporting.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,7 +35,12 @@ pub struct Context {
 	pub locale: Option<String>,
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub element: Option<Element>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	app: Option<Map<String, Value>>,
 }
+
+/// The largest object [`Context::set_app`] accepts, as bytes of compact JSON.
+pub const MAX_APP_BYTES: usize = 4_096;
 
 impl Context {
 	/// A context that names only the screen.
@@ -39,6 +49,47 @@ impl Context {
 			route: route.into(),
 			..Self::default()
 		}
+	}
+
+	/// Attach what only the program understands, so a maintainer can return to
+	/// the exact moment: a level, a tick, a seed, a position.
+	///
+	/// The service does not interpret it. The issue shows it as JSON after the
+	/// check that hides secrets, e-mail addresses, and internal addresses. A
+	/// site older than this field ignores it.
+	///
+	/// ```
+	/// use monochange_feedback_client::Context;
+	///
+	/// #[derive(serde::Serialize)]
+	/// struct Moment {
+	///     tick: u64,
+	///     seed: u32,
+	///     position: [f32; 3],
+	/// }
+	///
+	/// let mut context = Context::new("/levels/3");
+	/// context.set_app(&Moment { tick: 48_213, seed: 7, position: [12.5, 0.0, -3.25] })?;
+	/// # Ok::<(), monochange_feedback_client::FeedbackError>(())
+	/// ```
+	///
+	/// # Errors
+	///
+	/// Fails, leaving the context unchanged, when `app` does not serialize to a
+	/// JSON object or is larger than [`MAX_APP_BYTES`].
+	pub fn set_app(&mut self, app: &impl Serialize) -> Result<(), FeedbackError> {
+		let Ok(Value::Object(app)) = serde_json::to_value(app) else {
+			return Err(FeedbackError::AppNotObject);
+		};
+		let bytes = json!(app).to_string().len();
+
+		if bytes > MAX_APP_BYTES {
+			return Err(FeedbackError::AppTooLarge { bytes });
+		}
+
+		self.app = Some(app);
+
+		Ok(())
 	}
 }
 

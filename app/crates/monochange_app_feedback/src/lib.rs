@@ -92,6 +92,7 @@ pub use submission::Attachment;
 pub use submission::FeedbackKind;
 pub use submission::FeedbackSubmission;
 pub use submission::IntakeError;
+pub use submission::MAX_APP_BYTES;
 pub use submission::PageContext;
 pub use submission::PinnedElement;
 pub use submission::RegisteredApp;
@@ -559,7 +560,7 @@ impl<T: TriageEngine> FeedbackService<T> {
 		let mut item = FeedbackItem::new(id.clone(), submission, self.rules);
 
 		if let ScreeningVerdict::InjectionSuspected { .. } =
-			screen_untrusted(&item.submission.description)
+			screen_untrusted(&item.submission.untrusted_text())
 		{
 			item.apply(Command::Quarantine, &Actor::System)?;
 		} else {

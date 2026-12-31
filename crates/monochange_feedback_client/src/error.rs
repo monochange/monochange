@@ -4,6 +4,8 @@ use std::fmt::Display;
 
 use thiserror::Error;
 
+use crate::MAX_APP_BYTES;
+
 /// A failure the caller's [`Transport`](crate::Transport) reports.
 ///
 /// The message is shown and logged like any other error, so it must not
@@ -26,6 +28,15 @@ pub enum FeedbackError {
 	/// The endpoint or project id cannot be used.
 	#[error("invalid feedback configuration: {0}")]
 	Configuration(&'static str),
+	/// The app data is not a JSON object.
+	#[error("the app data must be a JSON object")]
+	AppNotObject,
+	/// The app data is larger than [`MAX_APP_BYTES`].
+	#[error("the app data is {bytes} bytes of JSON; at most {MAX_APP_BYTES} are allowed")]
+	AppTooLarge {
+		/// The size of the refused object.
+		bytes: usize,
+	},
 	/// The host returned an empty, malformed, or expired session.
 	#[error("the host returned an unusable feedback session")]
 	Session,

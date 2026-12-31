@@ -75,6 +75,7 @@ async fn shared(state: &AppState) {
 			kind: FeedbackKind::BugReport,
 			description: "Quarterly totals are off by a cent".to_owned(),
 			page: Some(monochange_app_feedback::PageContext {
+				app: None,
 				route: "/invoices".to_owned(),
 				app_version: Some("1.0.0".to_owned()),
 				locale: None,

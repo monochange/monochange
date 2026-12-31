@@ -55,6 +55,7 @@ pub(crate) fn accepted_bug() -> ConsoleItem {
 			kind: FeedbackKind::BugReport,
 			description: "Totals are wrong".to_owned(),
 			page: Some(PageContext {
+				app: None,
 				route: "/invoices".to_owned(),
 				app_version: None,
 				locale: None,

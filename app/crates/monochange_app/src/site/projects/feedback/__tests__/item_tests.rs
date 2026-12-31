@@ -442,6 +442,21 @@ fn the_context_names_everything_the_report_came_with() {
 }
 
 #[test]
+fn maintainers_read_app_data_before_they_decide() {
+	let mut entry = accepted_bug();
+	assert!(!untouched(entry.clone()).contains("App data"));
+
+	entry.item.submission.page.as_mut().unwrap().app =
+		serde_json::json!({"tick": 48_213, "sign": "<b>exit</b>"})
+			.as_object()
+			.cloned();
+	contains_all(
+		&untouched(entry),
+		&["<h5>App data</h5>", "48213", "&lt;b&gt;exit&lt;/b&gt;"],
+	);
+}
+
+#[test]
 fn triage_shows_its_questions_and_what_it_found() {
 	let mut entry = accepted_bug();
 	let report = entry.item.triage.as_mut().unwrap();

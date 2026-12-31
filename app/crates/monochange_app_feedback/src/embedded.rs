@@ -4,9 +4,11 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 use serde::Serialize;
+use serde_json::json;
 use thiserror::Error;
 
 use crate::FeedbackKind;
+use crate::MAX_APP_BYTES;
 use crate::PageContext;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -451,6 +453,15 @@ pub fn validate_context(context: Option<&PageContext>) -> Result<(), EmbeddedErr
 			})) {
 		return Err(EmbeddedError::Invalid("screen context"));
 	}
+
+	if let Some(app) = context.and_then(|context| context.app.as_ref())
+		&& json!(app).to_string().len() > MAX_APP_BYTES
+	{
+		return Err(EmbeddedError::Invalid(
+			"the context's `app` object is larger than 4096 bytes of JSON",
+		));
+	}
+
 	Ok(())
 }
 

@@ -443,3 +443,141 @@ fn rate_limited_answers_say_when_to_retry() {
 	assert_eq!(headers["retry-after"], "60");
 	assert_eq!(headers["cache-control"], "no-store");
 }
+
+/// The Rust client's transport, straight into the production router.
+struct InProcess {
+	app: Router,
+	credential: String,
+	surface: &'static str,
+}
+
+impl monochange_feedback_client::Transport for InProcess {
+	async fn send(
+		&self,
+		request: monochange_feedback_client::Request,
+	) -> Result<monochange_feedback_client::Response, monochange_feedback_client::TransportError> {
+		let path = request
+			.url
+			.strip_prefix("https://monochange.example")
+			.unwrap();
+		let mut sent = Request::builder()
+			.method(request.method.as_str())
+			.uri(path)
+			.header("authorization", request.authorization.expose())
+			.header("content-type", "application/json");
+		if let Some(key) = &request.idempotency_key {
+			sent = sent.header("idempotency-key", key);
+		}
+		if self.surface == "web" {
+			sent = sent.header("origin", ORIGIN);
+		}
+		let body = Body::from(request.body.unwrap_or_default());
+		let answer = send(&self.app, sent.body(body).unwrap()).await;
+
+		Ok(monochange_feedback_client::Response {
+			status: answer.status.as_u16(),
+			retry_after: answer
+				.headers
+				.get("retry-after")
+				.map(|value| value.to_str().unwrap().to_owned()),
+			body: answer.body.to_string().into_bytes(),
+		})
+	}
+
+	async fn session(
+		&self,
+	) -> Result<monochange_feedback_client::Session, monochange_feedback_client::TransportError> {
+		let session = call(
+			&self.app,
+			"feedback_sdk_session",
+			&self.credential,
+			false,
+			json!({ "project": 1, "input": { "user_id": "player", "surface": self.surface } }),
+		)
+		.await;
+
+		monochange_feedback_client::Session::from_json(session.body.to_string().as_bytes())
+	}
+
+	fn unix_time(&self) -> u64 {
+		chrono::Utc::now().timestamp().unsigned_abs()
+	}
+}
+
+#[tokio::test]
+async fn the_rust_client_reports_with_app_data_and_follows_the_item() {
+	use monochange_feedback_client::Context;
+	use monochange_feedback_client::FeedbackClient;
+	use monochange_feedback_client::FeedbackError;
+	use monochange_feedback_client::FeedbackKind;
+	use monochange_feedback_client::Role;
+
+	for surface in ["web", "mobile"] {
+		let (state, scope, integration) = setup().await;
+		let transport = InProcess {
+			app: production_router(&state),
+			credential: integration.token,
+			surface,
+		};
+		let mut client = FeedbackClient::new("https://monochange.example", 1, transport).unwrap();
+		let moment = json!({ "tick": 48_213, "seed": 7 });
+		let mut context = Context::new("/levels/3?save=private");
+		context.app_version = Some("0.4.0".to_owned());
+		context.set_app(&moment).unwrap();
+
+		let first = client
+			.start_conversation(
+				FeedbackKind::BugReport,
+				"I fell through the floor",
+				Some(&context),
+			)
+			.await
+			.unwrap();
+		assert_eq!(first.conversation.messages[1].role, Role::Assistant);
+		let draft = client
+			.send_message(&first.conversation, "By the north door")
+			.await
+			.unwrap()
+			.conversation;
+		assert_eq!(client.conversation(&draft.id).await.unwrap(), draft);
+
+		let stale = client.submit(&first.conversation).await.unwrap_err();
+		assert!(
+			matches!(&stale, FeedbackError::Refused { status: 409, code, .. } if code == "conflict"),
+			"{stale:?}"
+		);
+
+		let receipt = client.submit(&draft).await.unwrap();
+		assert_eq!(client.submit(&draft).await.unwrap(), receipt);
+		assert!(client.vote(&receipt.id, true).await.unwrap().voted);
+		client.reply(&receipt.id, "Still there").await.unwrap();
+
+		let item = client.item(&receipt.id).await.unwrap();
+		assert_eq!((item.votes, item.voted), (1, true));
+		assert_eq!(item.messages.last().unwrap().body, "Still there");
+		assert!(!item.update.unwrap().title.is_empty());
+		assert_eq!(
+			client
+				.suggest("fell through the floor")
+				.await
+				.unwrap()
+				.similar[0]
+				.id,
+			item.id
+		);
+
+		let loaded = monochange_app_api::feedback::load(&state, &scope)
+			.await
+			.unwrap();
+		let page = loaded
+			.service
+			.item(&receipt.id)
+			.unwrap()
+			.submission
+			.page
+			.as_ref()
+			.unwrap();
+		assert_eq!(page.route, "/levels/3");
+		assert_eq!(page.app.as_ref(), moment.as_object());
+	}
+}

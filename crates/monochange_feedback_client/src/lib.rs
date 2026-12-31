@@ -24,7 +24,7 @@
 //!
 //! - `FeedbackClient` suggests similar requests, runs the private draft conversation, submits it, and reads, replies to, and votes for items
 //! - `Transport` is what the program supplies: `send` for HTTP, `session` for a token from its own backend, and `unix_time` for the clock
-//! - `Context` says where the user was
+//! - `Context` says where the user was, and `Context::set_app` attaches up to 4 KB of the program's own data, such as a level, a tick, and a seed
 //! - `FeedbackError` separates a refusal by the service from a request that did not complete
 //!
 //! ## Example
@@ -74,6 +74,7 @@ pub use model::Item;
 pub use model::ItemLink;
 pub use model::ItemMessage;
 pub use model::ItemUpdate;
+pub use model::MAX_APP_BYTES;
 pub use model::Message;
 pub use model::Receipt;
 pub use model::Role;

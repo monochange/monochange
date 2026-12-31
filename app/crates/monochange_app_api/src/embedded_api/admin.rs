@@ -269,11 +269,17 @@ fn queue(
 		.rev()
 		.find(|job| job.brief.item == item_id && job.review == Some(ReviewDecision::RequestChanges))
 		.and_then(|job| job.reason.as_deref());
-	let report = serde_json::json!({"report":item.submission.description,"context":item.submission.page,"discussion":item.visible_discussion(),"requested_changes":revision});
+	let visibility = service.policy().visibility;
+	// The text check below reads whitespace-separated words, and compact JSON has
+	// few. App data is checked value by value first.
+	let page = item.submission.page.as_ref().map(|page| {
+		page.with_app_redacted(monochange_app_feedback::Surface::Repository, visibility)
+	});
+	let report = serde_json::json!({"report":item.submission.description,"context":page,"discussion":item.visible_discussion(),"requested_changes":revision});
 	let text = monochange_app_feedback::disclosure::redact(
 		&report.to_string(),
 		monochange_app_feedback::Surface::Repository,
-		service.policy().visibility,
+		visibility,
 	)
 	.text;
 	service
