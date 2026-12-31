@@ -36,7 +36,9 @@ monochange_schema = { workspace = true }
 monochange_semver = { workspace = true }
 monochange_snapshot = { workspace = true, features = ["schema"] }
 monochange_telemetry = { workspace = true }
+reqwest = { workspace = true }
 semver = { workspace = true, default-features = true }
+serde = { workspace = true, default-features = true }
 serde_json = { workspace = true, default-features = true }
 
 [lints]

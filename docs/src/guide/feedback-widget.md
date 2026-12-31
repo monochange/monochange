@@ -7,6 +7,7 @@ The web, React Native, and Flutter SDKs connect your app's users to a monochange
 - **Your site only accepts an iframe:** use the [paste-only iframe](#paste-only-iframe-no-sdk-or-host-backend). Visitors sign in through monochange; your site needs no SDK, secret, or backend.
 - **Your site accepts JavaScript and already authenticates users:** register an app, add the [backend token endpoint](#issue-client-tokens-through-your-backend), and mount the [website widget](#website). Use the script-tag example when you cannot install npm packages.
 - **Your mobile app uses React Native or Flutter:** use the corresponding native sheet and backend-issued `mobile` sessions. No WebView or monochange account is required for your app's users.
+- **Your game or program is written in Rust:** use the headless client described in [Send feedback from a Rust program](feedback-rust.md), on the desktop or in a browser.
 
 Before installing, make sure your monochange deployment includes the feedback API and hosted assets. Package-manager commands below require the corresponding SDK to have been published; merging source alone does not publish packages. Replace `https://monochange.dev` with your deployment origin throughout these examples.
 
@@ -287,6 +288,8 @@ Draft conversations are private and expire after 30 days. Sessions expire after 
 ## Context and privacy
 
 Feedback submissions accept text, explicit route or screen context, app version, locale, and an optional stable element identifier. SDKs strip query strings and fragments from supplied routes. Prefer safe route templates over URLs containing account data; do not attach sensitive user data or DOM dumps.
+
+The context may also hold an `app` object: up to 4096 bytes of JSON that only your app understands, such as a game's level and tick. The service stores it without interpreting it, shows it to maintainers, and adds it to the created issue with secrets and personal details hidden. A larger object is refused with `400` and the code `invalid_input`.
 
 Suggestions contain only requests permitted on the project's user-facing roadmap. Plans, private drafts, held reports, and maintainer discussion never become suggestion candidates. Existing disclosure and screening rules apply to published titles, discussion, repository briefs, and model input.
 

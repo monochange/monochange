@@ -20,6 +20,8 @@ Use organization/project slugs in iframe URLs and a numeric Project ID in SDK op
 | Hosted frame markup and stylesheet             | `packages/monochange__feedback/embed/`                                   |
 | Native React Native sheet                      | `packages/monochange__feedback-react-native/src/index.tsx`               |
 | Flutter client and sheet                       | `packages/monochange__feedback_flutter/lib/`                             |
+| Headless Rust client                           | `crates/monochange_feedback_client/src/`                                 |
+| Wire fixtures shared by the clients            | `fixtures/tests/feedback-client/`                                        |
 | Client API, token checks, popup exchange       | `app/crates/monochange_app_api/src/embedded_api/{client,auth,iframe}.rs` |
 | Integration registration and plan approval     | `app/crates/monochange_app_api/src/embedded_api/admin.rs`                |
 | Credentials, sessions, quotas and draft state  | `app/crates/monochange_app_feedback/src/embedded.rs`                     |

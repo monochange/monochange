@@ -1942,7 +1942,9 @@ dependencies = [
  "monochange_semver",
  "monochange_snapshot",
  "monochange_telemetry",
+ "reqwest",
  "semver",
+ "serde",
  "serde_json",
 ]
 
