@@ -287,6 +287,65 @@ async fn origins_credential_roles_and_private_draft_ownership_are_enforced() {
 	);
 }
 
+#[tokio::test]
+async fn desktop_sessions_follow_the_rules_of_mobile_sessions() {
+	let (state, scope, web_and_mobile) = setup().await;
+	let (status, _) = request(
+		&state,
+		"POST",
+		"/sessions",
+		&web_and_mobile.token,
+		None,
+		json!({"user_id":"player","surface":"desktop"}),
+	)
+	.await;
+	assert_eq!(status, StatusCode::BAD_REQUEST);
+
+	let native = admin::register(
+		&state,
+		&scope,
+		admin::IntegrationInput {
+			name: "Game".into(),
+			namespace: "players".into(),
+			origins: Vec::new(),
+			surfaces: vec![ClientSurface::Mobile, ClientSurface::Desktop],
+		},
+	)
+	.await
+	.unwrap();
+
+	for surface in ["mobile", "desktop"] {
+		let (status, session) = request(
+			&state,
+			"POST",
+			"/sessions",
+			&native.token,
+			None,
+			json!({"user_id":"player","surface":surface}),
+		)
+		.await;
+		assert_eq!(status, StatusCode::OK, "{surface}: {session}");
+		let token = session["token"].as_str().unwrap();
+
+		let search = json!({"text":"Export"});
+		for (origin, expected) in [
+			(None, StatusCode::OK),
+			(Some("https://example.com"), StatusCode::UNAUTHORIZED),
+		] {
+			let (status, _) = request(
+				&state,
+				"POST",
+				"/suggestions",
+				token,
+				origin,
+				search.clone(),
+			)
+			.await;
+			assert_eq!(status, expected, "{surface} from {origin:?}");
+		}
+	}
+}
+
 #[test]
 fn web_origins_require_exact_secure_authorities() {
 	assert!(admin::origins(&["https://example.com/path".into()]).is_err());

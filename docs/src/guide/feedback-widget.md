@@ -43,7 +43,7 @@ Deployment operators must serve the generated `/embed/feedback.html`, `/embed/fe
 
 Open the project's feedback console and choose **Register an app**. Enter a name, an account namespace, and its surfaces. Web integrations need exact HTTPS origins, such as `https://app.example.com`; HTTP is accepted only for localhost development. Wildcards and origins containing a path are rejected.
 
-Share an account namespace between web and mobile only when they use the same account system. Within a project, the same host user id in that namespace has one vote per request. Unrelated account systems need different namespaces. Existing GitHub portal accounts are separate.
+Share an account namespace between web, mobile, and desktop only when they use the same account system. Within a project, the same host user id in that namespace has one vote per request. Unrelated account systems need different namespaces. Existing GitHub portal accounts are separate.
 
 Copy the returned backend credential immediately and keep it in your backend's secret store. It is displayed once. Rotation invalidates earlier sessions; revoking an app prevents all its credentials and sessions from writing again.
 
@@ -61,9 +61,9 @@ Content-Type: application/json
 
 `POST /api/v1/feedback/123/sessions` with the bare `{"user_id","surface"}` body still works for backends written against the earlier REST protocol.
 
-Use `surface: "mobile"` for React Native and Flutter. The response is `{ "token": "…", "expires_at": 1793740000 }`, with expiry in Unix seconds. Sessions last ten minutes. Your host token endpoint should return this response only to its authenticated user. Derive `user_id` from the server-side session, never from a user-supplied request field. Do not put the backend credential in a browser bundle, native app, URL, or log.
+Use `surface: "mobile"` for React Native and Flutter, and `surface: "desktop"` for a native desktop program. The response is `{ "token": "…", "expires_at": 1793740000 }`, with expiry in Unix seconds. Sessions last ten minutes. Your host token endpoint should return this response only to its authenticated user. Derive `user_id` from the server-side session, never from a user-supplied request field. Do not put the backend credential in a browser bundle, native app, URL, or log.
 
-The feedback API uses bearer tokens and no third-party cookies. Web requests must include their registered browser origin. Mobile sessions reject browser-origin headers. Clients refresh an expired token through the host callback and never receive maintainer or worker permissions.
+The feedback API uses bearer tokens and no third-party cookies. Web requests must include their registered browser origin. Mobile and desktop sessions reject browser-origin headers. Clients refresh an expired token through the host callback and never receive maintainer or worker permissions.
 
 ### Example host backend endpoint
 

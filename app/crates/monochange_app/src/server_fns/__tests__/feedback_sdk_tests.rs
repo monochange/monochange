@@ -65,7 +65,11 @@ async fn setup() -> (Arc<AppState>, ProjectScope, admin::IssuedCredential) {
 			name: "Web".into(),
 			namespace: "accounts".into(),
 			origins: vec![ORIGIN.into()],
-			surfaces: vec![ClientSurface::Web, ClientSurface::Mobile],
+			surfaces: vec![
+				ClientSurface::Web,
+				ClientSurface::Mobile,
+				ClientSurface::Desktop,
+			],
 		},
 	)
 	.await
@@ -512,7 +516,7 @@ async fn the_rust_client_reports_with_app_data_and_follows_the_item() {
 	use monochange_feedback_client::FeedbackKind;
 	use monochange_feedback_client::Role;
 
-	for surface in ["web", "mobile"] {
+	for surface in ["web", "mobile", "desktop"] {
 		let (state, scope, integration) = setup().await;
 		let transport = InProcess {
 			app: production_router(&state),

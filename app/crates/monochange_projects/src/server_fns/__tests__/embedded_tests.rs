@@ -101,7 +101,7 @@ async fn integration_actions_enforce_form_choices_and_revoke_credentials() {
 	assert!(required(None).is_err());
 	assert!(required(Some(" ")).is_err());
 
-	for surface in ["web", "mobile"] {
+	for surface in ["web", "mobile", "desktop", "both", "all"] {
 		assert!(
 			action(&state, "register", None, Some(surface))
 				.await

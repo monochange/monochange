@@ -78,7 +78,7 @@ pub(super) fn session(
 				return Err(EmbeddedError::Unauthorized);
 			}
 		}
-		ClientSurface::Mobile => {
+		ClientSurface::Mobile | ClientSurface::Desktop => {
 			if headers.contains_key("origin") || headers.contains_key("sec-fetch-site") {
 				return Err(EmbeddedError::Unauthorized);
 			}

@@ -17,6 +17,8 @@ use crate::PageContext;
 pub enum ClientSurface {
 	Web,
 	Mobile,
+	/// A native desktop program. It is held to the same rules as `Mobile`.
+	Desktop,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -154,7 +156,7 @@ impl EmbeddedState {
 			|| integration.namespace.is_empty()
 			|| integration.namespace.len() > 120
 			|| integration.surfaces.is_empty()
-			|| integration.surfaces.len() > 2
+			|| integration.surfaces.len() > 3
 			|| integration.origins.len() > 20
 			|| integration.credential_hash.is_empty()
 			|| salt.is_empty()

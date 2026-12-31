@@ -199,7 +199,7 @@ fn a_refused_form_opens_again_with_what_was_entered() {
 			name: Some("Customer app".to_owned()),
 			namespace: Some("accounts".to_owned()),
 			origins: Some("https://example.com".to_owned()),
-			surfaces: Some("mobile".to_owned()),
+			surfaces: Some("desktop".to_owned()),
 			..EmbeddedInput::default()
 		}),
 	);
@@ -208,7 +208,8 @@ fn a_refused_form_opens_again_with_what_was_entered() {
 		"value=\"Customer app\"",
 		"value=\"accounts\"",
 		">https://example.com</textarea>",
-		"<option value=\"mobile\" selected>",
+		"<option value=\"desktop\" selected>",
+		"<option value=\"all\">Web, mobile, and desktop</option>",
 		"role=\"alert\">Try again.</p>",
 	] {
 		assert!(

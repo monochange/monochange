@@ -7,6 +7,7 @@ Start with the [installation guide](../src/guide/feedback-widget.md). It is the 
 - Paste-only iframe: visitors sign in through monochange in a first-party popup. The host supplies only the iframe URL and sandbox permissions. It needs no host backend or SDK.
 - Website SDK or script: the host backend authenticates its own user and issues `web` sessions. The registered origin must match the host page exactly.
 - React Native or Flutter: the host backend issues `mobile` sessions. Keep native controls and clear account state through `identityKey`.
+- Native desktop program: the host backend issues `desktop` sessions, which follow every rule of `mobile` sessions.
 
 Use organization/project slugs in iframe URLs and a numeric Project ID in SDK options. Backend credentials and model keys stay server-side. Package installation requires published SDKs; the iframe requires the matching deployed assets and API. Neither merge nor documentation updates authorize package publication or deployment.
 

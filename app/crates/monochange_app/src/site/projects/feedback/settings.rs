@@ -200,6 +200,8 @@ impl<'a> Settings<'a> {
 			("both", "Web and mobile"),
 			("web", "Web"),
 			("mobile", "Mobile"),
+			("desktop", "Desktop"),
+			("all", "Web, mobile, and desktop"),
 		]
 		.map(|(value, label)| option(value, label, chosen == value));
 		let row = html::div()
@@ -216,7 +218,7 @@ impl<'a> Settings<'a> {
 			[
 				row,
 				html::p().class("form-note").text(
-					"Use the same account namespace when web and mobile share user accounts and votes.",
+					"Use the same account namespace when your apps share user accounts and votes.",
 				),
 				field(
 					"Surfaces",

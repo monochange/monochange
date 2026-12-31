@@ -191,9 +191,17 @@ pub async fn embedded_action(
 			let surfaces = match input.surfaces.as_deref().unwrap_or("both") {
 				"web" => vec![ClientSurface::Web],
 				"mobile" => vec![ClientSurface::Mobile],
+				"desktop" => vec![ClientSurface::Desktop],
 				"both" => vec![ClientSurface::Web, ClientSurface::Mobile],
+				"all" => {
+					vec![
+						ClientSurface::Web,
+						ClientSurface::Mobile,
+						ClientSurface::Desktop,
+					]
+				}
 				_ => {
-					return Err(Refusal::new("Choose web, mobile, or both."));
+					return Err(Refusal::new("Choose web, mobile, desktop, both, or all."));
 				}
 			};
 

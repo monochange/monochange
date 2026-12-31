@@ -153,7 +153,13 @@ fn registrations_are_bounded_and_salts_survive_new_integrations_and_rotation() {
 	let mut other = integration();
 	other.id = "mobile".into();
 
-	state.register(other, "different-salt").unwrap();
+	other.surfaces.push(ClientSurface::Desktop);
+	state.register(other.clone(), "different-salt").unwrap();
+	other.surfaces.push(ClientSurface::Desktop);
+	assert_eq!(
+		state.register(other, "salt"),
+		Err(EmbeddedError::Invalid("integration"))
+	);
 	assert_eq!(state.identity_salt, "salt");
 	assert_eq!(
 		state.rotate("missing", "digest", false),
@@ -179,6 +185,15 @@ fn tokens_cannot_exceed_their_lifetime_surface_or_capacity() {
 	state.integrations[0].surfaces = vec![ClientSurface::Mobile];
 	assert!(state.issue_session(session(), 0).is_err());
 	state.integrations[0].surfaces.push(ClientSurface::Web);
+
+	let mut desktop = session();
+	desktop.surface = ClientSurface::Desktop;
+	assert_eq!(
+		state.issue_session(desktop.clone(), 0),
+		Err(EmbeddedError::Invalid("feedback session"))
+	);
+	state.integrations[0].surfaces.push(ClientSurface::Desktop);
+	state.issue_session(desktop, 0).unwrap();
 
 	state.sessions = vec![session(); 4096];
 	assert_eq!(
